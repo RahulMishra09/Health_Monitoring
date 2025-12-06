@@ -446,481 +446,63 @@ CMD ["npm", "start"]
 
 ## Frontend-Backend Integration
 
-### Architecture Overview
+> **📖 For detailed integration guide, see [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)**
+
 The frontend (React + TypeScript + Vite) communicates with the backend through:
 1. **REST API** - For CRUD operations and data fetching
 2. **WebSocket (Socket.io)** - For real-time health data streaming
 
-### Frontend Setup
+### Quick Setup
 
-1. **Navigate to Frontend Directory**
-   ```bash
-   cd Frontend
-   ```
-
-2. **Install Dependencies**
-   ```bash
-   npm install
-   ```
-
-3. **Create Environment Configuration**
-   Create a `.env` file in the `Frontend` directory:
-   ```env
-   VITE_API_URL=http://localhost:3000
-   VITE_WS_URL=ws://localhost:3000
-   ```
-
-4. **Start Development Server**
-   ```bash
-   npm run dev
-   # Frontend will run on http://localhost:5173
-   ```
-
-### API Integration Guide
-
-#### 1. Create API Configuration File
-
-Create `Frontend/src/config/api.config.ts`:
-```typescript
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-const WS_BASE_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:3000';
-
-export const API_CONFIG = {
-  BASE_URL: API_BASE_URL,
-  WS_URL: WS_BASE_URL,
-  ENDPOINTS: {
-    // Authentication
-    REGISTER: '/api/auth/register',
-    LOGIN: '/api/auth/login',
-    LOGOUT: '/api/auth/logout',
-    REFRESH_TOKEN: '/api/auth/refresh-token',
-
-    // Health Data
-    HEALTH_STATUS: '/api/health/status',
-    LATEST_METRICS: '/api/health/metrics/latest',
-    HEART_RATE: '/api/health/heart-rate',
-    BLOOD_OXYGEN: '/api/health/blood-oxygen',
-    ACTIVITY: '/api/health/activity',
-
-    // Sensor Data
-    SENSOR_HISTORY: '/api/sensors/data/history',
-    SENSOR_STATUS: '/api/sensors/status',
-
-    // Analytics
-    ANALYTICS_SUMMARY: '/api/analytics/summary',
-    ANALYTICS_TRENDS: '/api/analytics/trends',
-
-    // User
-    USER_PROFILE: '/api/users/profile',
-    USER_DEVICES: '/api/users/devices',
-    USER_ALERTS: '/api/users/alerts',
-  }
-};
-```
-
-#### 2. Create API Service
-
-Create `Frontend/src/services/api.service.ts`:
-```typescript
-import { API_CONFIG } from '../config/api.config';
-
-class ApiService {
-  private token: string | null = null;
-
-  setToken(token: string) {
-    this.token = token;
-    localStorage.setItem('auth_token', token);
-  }
-
-  getToken(): string | null {
-    if (!this.token) {
-      this.token = localStorage.getItem('auth_token');
-    }
-    return this.token;
-  }
-
-  clearToken() {
-    this.token = null;
-    localStorage.removeItem('auth_token');
-  }
-
-  private async request(endpoint: string, options: RequestInit = {}) {
-    const url = `${API_CONFIG.BASE_URL}${endpoint}`;
-    const headers: HeadersInit = {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    };
-
-    const token = this.getToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    try {
-      const response = await fetch(url, {
-        ...options,
-        headers,
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || 'API request failed');
-      }
-
-      return data;
-    } catch (error) {
-      console.error('API Error:', error);
-      throw error;
-    }
-  }
-
-  // Authentication
-  async register(userData: any) {
-    return this.request(API_CONFIG.ENDPOINTS.REGISTER, {
-      method: 'POST',
-      body: JSON.stringify(userData),
-    });
-  }
-
-  async login(email: string, password: string) {
-    const response = await this.request(API_CONFIG.ENDPOINTS.LOGIN, {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
-
-    if (response.data?.tokens?.accessToken) {
-      this.setToken(response.data.tokens.accessToken);
-    }
-
-    return response;
-  }
-
-  async logout() {
-    await this.request(API_CONFIG.ENDPOINTS.LOGOUT, { method: 'POST' });
-    this.clearToken();
-  }
-
-  // Health Data
-  async getHealthStatus() {
-    return this.request(API_CONFIG.ENDPOINTS.HEALTH_STATUS);
-  }
-
-  async getLatestMetrics() {
-    return this.request(API_CONFIG.ENDPOINTS.LATEST_METRICS);
-  }
-
-  async getHeartRateData(params?: any) {
-    const query = params ? `?${new URLSearchParams(params)}` : '';
-    return this.request(`${API_CONFIG.ENDPOINTS.HEART_RATE}${query}`);
-  }
-
-  async getAnalyticsSummary(period?: string) {
-    const query = period ? `?period=${period}` : '';
-    return this.request(`${API_CONFIG.ENDPOINTS.ANALYTICS_SUMMARY}${query}`);
-  }
-
-  // User Profile
-  async getUserProfile() {
-    return this.request(API_CONFIG.ENDPOINTS.USER_PROFILE);
-  }
-
-  async updateUserProfile(profileData: any) {
-    return this.request(API_CONFIG.ENDPOINTS.USER_PROFILE, {
-      method: 'PUT',
-      body: JSON.stringify(profileData),
-    });
-  }
-}
-
-export default new ApiService();
-```
-
-#### 3. WebSocket Integration
-
-Create `Frontend/src/services/websocket.service.ts`:
-```typescript
-import { io, Socket } from 'socket.io-client';
-import { API_CONFIG } from '../config/api.config';
-
-class WebSocketService {
-  private socket: Socket | null = null;
-  private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
-
-  connect(token: string) {
-    if (this.socket?.connected) {
-      console.log('WebSocket already connected');
-      return this.socket;
-    }
-
-    this.socket = io(API_CONFIG.WS_URL, {
-      auth: { token },
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 5000,
-      reconnectionAttempts: this.maxReconnectAttempts,
-    });
-
-    this.setupEventListeners();
-    return this.socket;
-  }
-
-  private setupEventListeners() {
-    if (!this.socket) return;
-
-    this.socket.on('connect', () => {
-      console.log('WebSocket connected:', this.socket?.id);
-      this.reconnectAttempts = 0;
-    });
-
-    this.socket.on('disconnect', (reason) => {
-      console.log('WebSocket disconnected:', reason);
-    });
-
-    this.socket.on('connect_error', (error) => {
-      console.error('WebSocket connection error:', error);
-      this.reconnectAttempts++;
-
-      if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-        console.error('Max reconnection attempts reached');
-        this.disconnect();
-      }
-    });
-
-    this.socket.on('error', (error) => {
-      console.error('WebSocket error:', error);
-    });
-  }
-
-  // Subscribe to health updates
-  subscribeToHealthUpdates(callback: (data: any) => void) {
-    if (!this.socket) {
-      console.error('Socket not connected');
-      return;
-    }
-
-    this.socket.emit('subscribe_health_updates');
-    this.socket.on('health_update', callback);
-  }
-
-  // Subscribe to alerts
-  subscribeToAlerts(callback: (alert: any) => void) {
-    if (!this.socket) {
-      console.error('Socket not connected');
-      return;
-    }
-
-    this.socket.emit('subscribe_alerts');
-    this.socket.on('alert', callback);
-  }
-
-  // Subscribe to device status
-  subscribeToDeviceStatus(callback: (status: any) => void) {
-    if (!this.socket) return;
-
-    this.socket.emit('subscribe_device_status');
-    this.socket.on('device_status', callback);
-  }
-
-  // Get current health summary
-  requestHealthSummary(callback: (data: any) => void) {
-    if (!this.socket) return;
-
-    this.socket.emit('get_health_summary');
-    this.socket.on('current_health_status', callback);
-  }
-
-  // Unsubscribe from events
-  unsubscribe(event: string) {
-    if (this.socket) {
-      this.socket.off(event);
-    }
-  }
-
-  disconnect() {
-    if (this.socket) {
-      this.socket.disconnect();
-      this.socket = null;
-    }
-  }
-
-  isConnected(): boolean {
-    return this.socket?.connected || false;
-  }
-}
-
-export default new WebSocketService();
-```
-
-#### 4. React Component Integration Example
-
-Update `Frontend/src/components/Dashboard.tsx`:
-```typescript
-import React, { useEffect, useState } from 'react';
-import apiService from '../services/api.service';
-import websocketService from '../services/websocket.service';
-
-function Dashboard() {
-  const [healthData, setHealthData] = useState<any>(null);
-  const [alerts, setAlerts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    // Fetch initial data
-    fetchHealthData();
-
-    // Connect WebSocket
-    const token = apiService.getToken();
-    if (token) {
-      websocketService.connect(token);
-
-      // Subscribe to real-time updates
-      websocketService.subscribeToHealthUpdates((data) => {
-        console.log('Real-time health update:', data);
-        setHealthData(data);
-      });
-
-      websocketService.subscribeToAlerts((alert) => {
-        console.log('New alert:', alert);
-        setAlerts(prev => [alert, ...prev]);
-      });
-    }
-
-    // Cleanup on unmount
-    return () => {
-      websocketService.disconnect();
-    };
-  }, []);
-
-  const fetchHealthData = async () => {
-    try {
-      setLoading(true);
-      const response = await apiService.getLatestMetrics();
-      if (response.success) {
-        setHealthData(response.data);
-      }
-    } catch (error) {
-      console.error('Failed to fetch health data:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (loading) {
-    return <div>Loading...</div>;
-  }
-
-  return (
-    <div className="dashboard">
-      <h1>Health Dashboard</h1>
-
-      {/* Display health metrics */}
-      {healthData && (
-        <div className="metrics">
-          <div className="metric-card">
-            <h3>Heart Rate</h3>
-            <p>{healthData.heartRate?.bpm || '--'} BPM</p>
-          </div>
-
-          <div className="metric-card">
-            <h3>Blood Oxygen</h3>
-            <p>{healthData.bloodOxygen?.spo2 || '--'}%</p>
-          </div>
-
-          <div className="metric-card">
-            <h3>Activity</h3>
-            <p>{healthData.activity?.steps || 0} steps</p>
-          </div>
-        </div>
-      )}
-
-      {/* Display alerts */}
-      <div className="alerts">
-        <h2>Recent Alerts</h2>
-        {alerts.map((alert, index) => (
-          <div key={index} className={`alert alert-${alert.severity}`}>
-            {alert.message}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export default Dashboard;
-```
-
-### Running the Complete System
-
-1. **Start MongoDB** (if local)
-   ```bash
-   mongod
-   ```
-
-2. **Start Backend Server**
-   ```bash
-   cd Backend
-   npm start
-   # Running on http://localhost:3000
-   ```
-
-3. **Start Frontend Development Server**
-   ```bash
-   cd Frontend
-   npm run dev
-   # Running on http://localhost:5173
-   ```
-
-4. **Access the Application**
-   - Open browser: `http://localhost:5173`
-   - Backend API: `http://localhost:3000`
-   - WebSocket: `ws://localhost:3000`
-
-### CORS Configuration
-
-The backend is already configured to handle CORS. If you encounter CORS issues, verify the [cors.middleware.js](Backend/src/middleware/cors.middleware.js) includes your frontend URL:
-
-```javascript
-const allowedOrigins = [
-  'http://localhost:5173',  // Vite default port
-  'http://localhost:3000',
-  // Add production URLs
-];
-```
-
-### Environment Variables Summary
-
-**Backend (.env):**
-```env
-MONGODB_URI=mongodb://localhost:27017/health_monitoring
-JWT_SECRET=your-secret-key
-PORT=3000
-FRONTEND_URL=http://localhost:5173
-```
-
-**Frontend (.env):**
-```env
-VITE_API_URL=http://localhost:3000
-VITE_WS_URL=ws://localhost:3000
-```
-
-### Testing the Connection
-
+**Frontend:**
 ```bash
-# Test Backend Health
-curl http://localhost:3000/health
-
-# Test Authentication
-curl -X POST http://localhost:3000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"password123"}'
-
-# Test with Frontend
-# Open browser console at http://localhost:5173
-# Check for WebSocket connection logs
+cd Frontend
+npm install
+cp .env.example .env
+npm run dev
+# Runs on http://localhost:5173
 ```
+
+**Backend:**
+```bash
+cd Backend
+npm install
+npm start
+# Runs on http://localhost:3000
+```
+
+### Integration Services
+
+The project includes ready-to-use services:
+- **API Service** ([api.service.ts](Frontend/src/services/api.service.ts)) - REST API calls with JWT auth
+- **WebSocket Service** ([websocket.service.ts](Frontend/src/services/websocket.service.ts)) - Real-time updates
+- **API Config** ([api.config.ts](Frontend/src/config/api.config.ts)) - Endpoint configuration
+
+### Example Usage
+
+```typescript
+import apiService from './services/api.service';
+import websocketService from './services/websocket.service';
+
+// Login
+await apiService.login('user@example.com', 'password');
+
+// Fetch health data
+const data = await apiService.getLatestMetrics();
+
+// Connect WebSocket
+const token = apiService.getToken();
+websocketService.connect(token);
+
+// Subscribe to updates
+websocketService.subscribeToHealthUpdates((data) => {
+  console.log('Real-time update:', data);
+});
+```
+
+For complete examples and detailed documentation, see:
+- [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) - Complete integration tutorial
+- [HealthDashboardExample.tsx](Frontend/src/components/HealthDashboardExample.tsx) - Working example component
 
 ## Documentation
 
