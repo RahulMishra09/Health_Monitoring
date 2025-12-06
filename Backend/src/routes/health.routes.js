@@ -1,87 +1,62 @@
 const express = require('express');
+const { protect } = require('../middleware/auth.middleware');
+const healthController = require('../controllers/health.controller');
+const healthValidation = require('../validations/health.validation');
+
 const router = express.Router();
-const HealthMetrics = require('../models/health.model');
-const auth = require('../middleware/auth');
 
-// Get all health metrics for a user
-router.get('/', auth, async (req, res) => {
-  try {
-    const metrics = await HealthMetrics.find({ userId: req.user.id })
-      .sort({ timestamp: -1 })
-      .limit(100);
-    res.json(metrics);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+// All routes require authentication
+router.use(protect);
 
-// Get latest health metrics
-router.get('/latest', auth, async (req, res) => {
-  try {
-    const metrics = await HealthMetrics.findOne({ userId: req.user.id })
-      .sort({ timestamp: -1 });
-    res.json(metrics);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+// Current health status
+router.get('/status', healthController.getCurrentHealthStatus);
+router.get('/metrics/latest', healthController.getLatestMetrics);
+router.get('/metrics/realtime', healthController.getRealtimeMetrics);
 
-// Add new health metrics
-router.post('/', auth, async (req, res) => {
-  try {
-    const metrics = new HealthMetrics({
-      userId: req.user.id,
-      ...req.body
-    });
-    const newMetrics = await metrics.save();
-    res.status(201).json(newMetrics);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-});
+// Historical health data
+router.get('/metrics/history', healthValidation.validateHistoryQuery, healthController.getHealthHistory);
+router.get('/metrics/daily', healthValidation.validateDailyQuery, healthController.getDailyMetrics);
+router.get('/metrics/weekly', healthValidation.validateWeeklyQuery, healthController.getWeeklyMetrics);
+router.get('/metrics/monthly', healthValidation.validateMonthlyQuery, healthController.getMonthlyMetrics);
 
-// Get health metrics by date range
-router.get('/range', auth, async (req, res) => {
-  try {
-    const { startDate, endDate } = req.query;
-    const metrics = await HealthMetrics.find({
-      userId: req.user.id,
-      timestamp: {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate)
-      }
-    }).sort({ timestamp: 1 });
-    res.json(metrics);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+// Specific metric endpoints
+router.get('/heart-rate', healthValidation.validateMetricQuery, healthController.getHeartRateData);
+router.get('/blood-oxygen', healthValidation.validateMetricQuery, healthController.getBloodOxygenData);
+router.get('/activity', healthValidation.validateMetricQuery, healthController.getActivityData);
+router.get('/sleep', healthValidation.validateMetricQuery, healthController.getSleepData);
+router.get('/stress', healthValidation.validateMetricQuery, healthController.getStressData);
 
-// Get health metrics statistics
-router.get('/stats', auth, async (req, res) => {
-  try {
-    const stats = await HealthMetrics.aggregate([
-      { $match: { userId: req.user.id } },
-      {
-        $group: {
-          _id: null,
-          avgHeartRate: { $avg: '$heartRate.value' },
-          maxHeartRate: { $max: '$heartRate.value' },
-          minHeartRate: { $min: '$heartRate.value' },
-          avgBloodPressure: {
-            $avg: {
-              $add: ['$bloodPressure.systolic', '$bloodPressure.diastolic']
-            }
-          },
-          avgBloodSugar: { $avg: '$bloodSugar.value' },
-          avgSpO2: { $avg: '$spo2.value' }
-        }
-      }
-    ]);
-    res.json(stats[0] || {});
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+// Health trends and analytics
+router.get('/trends/overview', healthController.getHealthTrends);
+router.get('/trends/heart-rate', healthController.getHeartRateTrends);
+router.get('/trends/activity', healthController.getActivityTrends);
+router.get('/trends/sleep', healthController.getSleepTrends);
 
-module.exports = router; 
+// Health scores
+router.get('/scores/overall', healthController.getOverallHealthScore);
+router.get('/scores/cardiovascular', healthController.getCardiovascularScore);
+router.get('/scores/fitness', healthController.getFitnessScore);
+router.get('/scores/wellness', healthController.getWellnessScore);
+
+// Health insights and recommendations
+router.get('/insights', healthController.getHealthInsights);
+router.get('/recommendations', healthController.getHealthRecommendations);
+
+// Alerts and notifications
+router.get('/alerts', healthController.getHealthAlerts);
+router.get('/alerts/critical', healthController.getCriticalAlerts);
+
+// Health reports
+router.get('/reports/daily', healthValidation.validateReportQuery, healthController.getDailyReport);
+router.get('/reports/weekly', healthValidation.validateReportQuery, healthController.getWeeklyReport);
+router.get('/reports/monthly', healthValidation.validateReportQuery, healthController.getMonthlyReport);
+
+// Comparative analysis
+router.get('/compare/periods', healthValidation.validateCompareQuery, healthController.comparePeriods);
+router.get('/compare/baseline', healthController.compareToBaseline);
+
+// Export health data
+router.get('/export/pdf', healthValidation.validateExportQuery, healthController.exportHealthReportPDF);
+router.get('/export/csv', healthValidation.validateExportQuery, healthController.exportHealthDataCSV);
+
+module.exports = router;
